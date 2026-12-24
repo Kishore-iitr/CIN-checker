@@ -211,7 +211,7 @@ function checkSegment(segment, today) {
   if (!text) return [problem('The first letter is missing', 'A CIN starts with L (listed) or U (unlisted).')];
 
   if (text.length !== length) {
-    const zero = key === 'number' && text.length < length ? ' Spreadsheets often drop zeros at the front.' : '';
+    const zero = key === 'number' && text.length < length ? ' A zero may be missing at the front.' : '';
     return [problem(`The ${name} has ${plural(text.length, unit)}. It needs ${length}`, `Check “${text}” against the original.${zero}`)];
   }
 
@@ -244,7 +244,7 @@ const CHECKS = {
     return [problem(`A CIN cannot start with ${text}`, 'It starts with L (listed) or U (unlisted).')];
   },
   industry(text, segment) {
-    segment.meaning = 'Industry code';
+    segment.meaning = 'Business category';
     return text === '00000' ? [problem('The industry code is all zeros', 'Check it against the original.', 'check')] : [];
   },
   state(text, segment) {
@@ -278,7 +278,7 @@ const CHECKS = {
     return [problem(`${text} is not a company type`, TYPE_HINTS[text] ?? 'Common types are PTC (private), PLC (public) and OPC (one person).')];
   },
   number(text, segment) {
-    segment.meaning = 'Registration no.';
+    segment.meaning = 'Number at the registrar';
     return text === '000000' ? [problem('The registration number is all zeros', 'Check it against the original.', 'check')] : [];
   },
 };
