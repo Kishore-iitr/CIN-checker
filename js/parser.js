@@ -298,7 +298,7 @@ function readLlpin(letters, digits) {
       { key: 'number', label: 'Number', text: digits, start: letters.length + 1, end: letters.length + digits.length, meaning: 'Number in that series', detail: '', status: 'valid' },
     ],
     problems: [],
-    notes: ['An LLPIN does not contain a state, year or type.'],
+    notes: ['An LLPIN does not contain a state, year or type. LLPs have no shares, so they cannot be listed.'],
   };
   const fail = (i, title, fix, extra = {}) => {
     const s = result.segments[i];

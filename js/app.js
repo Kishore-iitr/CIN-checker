@@ -110,14 +110,10 @@ function resultItem(result) {
     cell('Number', number, 'id'),
     cell('Result', el('span', { class: 'badge' }, icon(path), label), 'result'),
   );
-  if (result.entity) {
-    row.append(
-      cell('Kind', result.entity),
-      cell('Listing', isLlp ? 'Not applicable' : result.listing),
-      cell('State', isLlp ? 'Not in LLPIN' : result.state),
-      cell('Year', isLlp ? 'Not in LLPIN' : result.year),
-      cell('Type', isLlp ? 'LLP' : result.type),
-    );
+  if (isLlp) {
+    row.append(cell('Kind', 'LLP'), cell('Listing, state, year and type', 'Not stored in an LLPIN', 'wide'));
+  } else if (result.entity) {
+    row.append(cell('Kind', 'Company'), cell('Listing', result.listing), cell('State', result.state), cell('Year', result.year), cell('Type', result.type));
   }
   item.append(row);
 
@@ -180,7 +176,7 @@ function toolbar() {
   const options = [
     ['all', 'All', results.length],
     ['valid', 'Valid', count('valid')],
-    ['check', 'Check this', count('check')],
+    ['check', 'To check', count('check')],
     ['invalid', 'Not valid', count('invalid')],
     ['repeat', 'Repeats', repeats],
   ].filter(([key, , n]) => key === 'all' || n > 0);
@@ -251,10 +247,17 @@ $('more').addEventListener('click', () => {
 });
 
 let timer;
-input.addEventListener('input', () => {
+input.addEventListener('input', (event) => {
   $('message').hidden = true;
   clearTimeout(timer);
-  timer = setTimeout(check, 200);
+  // Check a paste at once. While someone is typing, wait for the button, or for a pause once results are showing.
+  if (event.inputType === 'insertFromPaste' || !input.value) check();
+  else if (results.length) timer = setTimeout(check, 500);
+  else $('clear').hidden = false;
+});
+
+input.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('form').requestSubmit();
 });
 
 $('form').addEventListener('submit', (event) => {
