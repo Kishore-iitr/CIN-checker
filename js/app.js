@@ -1,5 +1,6 @@
 // The page: reads the box, shows results. All number rules live in parser.js.
 import { parseList, parseOne } from './parser.js';
+import { toCsv, toTabs } from './export.js';
 
 const $ = (id) => document.getElementById(id);
 const input = $('input');
@@ -10,7 +11,19 @@ const STATUS = {
   invalid: { label: 'Not valid', icon: 'M4 4l8 8M12 4l-8 8' },
 };
 
+const EXAMPLE = `L17110MH1973PLC019786
+U74102TS2023PTC174367
+ACA-6176
+L1711OMH1973PLC019786
+U72200XX2015PTC123456
+U62013MH2024PTC41234
+L17110MH1973PTC019786`;
+
+const BATCH = 100; // rows drawn at a time, so long lists stay quick
+
 let results = [];
+let filter = 'all';
+let shownCount = BATCH;
 
 // Builds an element. Text always goes in as text, never as HTML, so pasted code cannot run.
 function el(tag, props = {}, ...children) {
@@ -148,7 +161,64 @@ function useSuggestion(result) {
 
 function check() {
   results = parseList(input.value);
+  filter = 'all';
+  shownCount = BATCH;
   render();
+  $('announce').textContent = results.length ? summary() : '';
+}
+
+const count = (status) => results.filter((r) => r.status === status).length;
+const visible = () => results.filter((r) => filter === 'all' || (filter === 'repeat' ? r.repeatOf : r.status === filter));
+const number = (n) => n.toLocaleString('en-IN');
+
+function summary() {
+  return `${number(results.length)} checked: ${number(count('valid'))} valid, ${number(count('check'))} to check, ${number(count('invalid'))} not valid.`;
+}
+
+function toolbar() {
+  const repeats = results.filter((r) => r.repeatOf).length;
+  const options = [
+    ['all', 'All', results.length],
+    ['valid', 'Valid', count('valid')],
+    ['check', 'Check this', count('check')],
+    ['invalid', 'Not valid', count('invalid')],
+    ['repeat', 'Repeats', repeats],
+  ].filter(([key, , n]) => key === 'all' || n > 0);
+
+  const filters = options.map(([key, label, n]) =>
+    el('button', { type: 'button', class: `filter ${key}`, 'aria-pressed': String(filter === key), 'data-key': key, onclick: () => setFilter(key) }, label, ' ', el('strong', {}, number(n))),
+  );
+  return [
+    el('div', { class: 'filters', role: 'group', 'aria-label': 'Show' }, ...filters),
+    el('div', { class: 'exports' }, el('button', { type: 'button', class: 'link', onclick: copy }, 'Copy table'), el('button', { type: 'button', class: 'link', onclick: download }, 'Download CSV')),
+  ];
+}
+
+function setFilter(key) {
+  filter = key;
+  shownCount = BATCH;
+  render();
+  $('toolbar').querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+}
+
+async function copy(event) {
+  const button = event.currentTarget;
+  let message = 'Copied';
+  try {
+    await navigator.clipboard.writeText(toTabs(visible()));
+  } catch {
+    message = 'Copy blocked. Use CSV';
+  }
+  button.textContent = message;
+  $('announce').textContent = message;
+  setTimeout(() => (button.textContent = 'Copy table'), 2000);
+}
+
+function download() {
+  const url = URL.createObjectURL(new Blob([toCsv(visible())], { type: 'text/csv;charset=utf-8' }));
+  const link = el('a', { href: url, download: 'cin-check.csv' });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function render() {
@@ -156,11 +226,33 @@ function render() {
   $('results').hidden = !any;
   $('guide').hidden = any;
   $('clear').hidden = !input.value;
-  $('rows').replaceChildren(...results.map(resultItem));
+  $('message').hidden = true;
+  if (!any) return;
+
+  const rows = visible();
+  $('toolbar').replaceChildren(...toolbar());
+  $('rows').replaceChildren(...rows.slice(0, shownCount).map(resultItem));
+  updateMore(rows.length);
 }
+
+function updateMore(total) {
+  const left = total - shownCount;
+  $('more').hidden = left <= 0;
+  $('more').textContent = `Show ${number(Math.min(left, BATCH))} more of ${number(left)}`;
+}
+
+$('more').addEventListener('click', () => {
+  const rows = visible();
+  const added = rows.slice(shownCount, shownCount + BATCH).map(resultItem);
+  $('rows').append(...added);
+  shownCount += BATCH;
+  updateMore(rows.length);
+  added[0]?.querySelector('button')?.focus({ preventScroll: true });
+});
 
 let timer;
 input.addEventListener('input', () => {
+  $('message').hidden = true;
   clearTimeout(timer);
   timer = setTimeout(check, 200);
 });
@@ -169,8 +261,27 @@ $('form').addEventListener('submit', (event) => {
   event.preventDefault();
   clearTimeout(timer);
   check();
-  if (results.length) $('results').scrollIntoView();
-  else input.focus();
+  if (results.length) return showResults();
+  $('message').textContent = 'Paste at least one CIN or LLPIN first.';
+  $('message').hidden = false;
+  input.focus();
+});
+
+function showResults() {
+  $('results').scrollIntoView();
+  $('results').focus({ preventScroll: true });
+}
+
+$('example').addEventListener('click', () => {
+  input.value = EXAMPLE;
+  check();
+  showResults();
+});
+
+$('clear').addEventListener('click', () => {
+  input.value = '';
+  check();
+  input.focus();
 });
 
 $('anatomy').append(anatomy(parseOne('L17110MH1973PLC019786')));

@@ -25,7 +25,8 @@
         <label for="input">Paste your numbers, one per line</label>
         <button type="button" class="link" id="clear" hidden>Clear</button>
       </div>
-      <textarea id="input" rows="5" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-describedby="privacy" placeholder="L17110MH1973PLC019786&#10;AAA-1234"></textarea>
+      <textarea id="input" rows="5" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-describedby="privacy message" placeholder="L17110MH1973PLC019786&#10;AAA-1234"></textarea>
+      <p class="message" id="message" role="alert" hidden></p>
       <div class="paste-foot">
         <p id="privacy">Your list stays in this browser.</p>
         <button type="button" class="button quiet" id="example">Try an example</button>
@@ -50,7 +51,6 @@
         </div>
         <ol id="rows"></ol>
       </div>
-      <p class="empty" id="none" hidden></p>
       <button type="button" class="button quiet more" id="more" hidden></button>
     </section>
 
