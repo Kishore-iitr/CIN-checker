@@ -74,7 +74,7 @@ function anatomy(result) {
 // The number with its wrong characters marked.
 function markedNumber(result) {
   const box = el('span', { class: 'number' });
-  const chars = [...result.id];
+  const chars = [...result.id.slice(0, 60)];
   let position = 0;
   let last = null;
   for (const c of chars) {
@@ -89,6 +89,7 @@ function markedNumber(result) {
       last = { node, level };
     }
   }
+  if (result.id.length > 60) box.append('…');
   return box;
 }
 
@@ -182,7 +183,7 @@ function toolbar() {
   ].filter(([key, , n]) => key === 'all' || n > 0);
 
   const filters = options.map(([key, label, n]) =>
-    el('button', { type: 'button', class: `filter ${key}`, 'aria-pressed': String(filter === key), 'data-key': key, onclick: () => setFilter(key) }, label, ' ', el('strong', {}, number(n))),
+    el('button', { type: 'button', class: 'filter', 'aria-pressed': String(filter === key), 'data-key': key, onclick: () => setFilter(key) }, label, ' ', el('strong', {}, number(n))),
   );
   return [
     el('div', { class: 'filters', role: 'group', 'aria-label': 'Show' }, ...filters),

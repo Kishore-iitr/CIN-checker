@@ -50,15 +50,15 @@ test('wrong parts are named exactly', async (t) => {
   const cases = [
     ['17110MH1973PLC019786', /first letter is missing/],
     ['X17110MH1973PLC019786', /cannot start with X/],
-    ['117110MH1973PLC019786', /Character 1 is the digit 1.*probably L/],
+    ['117110MH1973PLC019786', /Character 1 is the digit 1.*may be L/],
     ['L1711MH1973PLC019786', /industry code has 4 digits/],
     ['L17110MH197PLC019786', /year has 3 digits/],
     ['L17110MH1973PL019786', /company type has 2 letters/],
     ['L17110MH1973PLC0197867', /22 characters.*registration number has 7 digits/],
     ['U7220MH2015PTC1234567', /industry code has 4 digits.*registration number has 7 digits/],
     ['L1711OMH1973PLC19786', /Character 6 is the letter O.*registration number has 5 digits/],
-    ['L171100R1973PLC019786', /Character 7 is the digit 0.*probably O/],
-    ['L17110MH1973P1C019786', /Character 14 is the digit 1.*probably L/],
+    ['L171100R1973PLC019786', /Character 7 is the digit 0.*may be O/],
+    ['L17110MH1973P1C019786', /Character 14 is the digit 1.*may be L/],
     ['L17110MH1973PVT019786', /PVT is not a company type.*PTC/],
     ['L17110LA1973PLC019786', /Ladakh is LH/],
     ['L17110MH1749PLC019786', /too early/],
@@ -105,7 +105,7 @@ test('messy formatting is forgiven', () => {
 test('strange characters are reported, with a suggestion', () => {
   const r = one('L17110MH1973PLC019786😀');
   assert.equal(r.status, 'invalid');
-  assert.match(text(r), /Remove “😀”/);
+  assert.match(text(r), /“😀” does not belong/);
   assert.equal(r.suggestion, 'L17110MH1973PLC019786');
 });
 

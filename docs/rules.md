@@ -129,7 +129,11 @@ not guess. LLPs have no shares, so listed or unlisted does not apply.
 | TAN | 4 letters, 5 digits, 1 letter |
 | GSTIN | 15 characters containing a PAN |
 | DIN | 8 digits |
+| ISIN | `INE` or `INF` style share code, 12 characters |
+| Udyam | `UDYAM`, 2 letters, 9 digits |
 | FCRN (foreign company) | `F` and 5 digits, from one example, `F04662` ([InstaFinancials][insta]). Guides disagree on length |
+
+The PAN, TAN, GSTIN, DIN, ISIN and Udyam patterns are common knowledge and were not researched for this task.
 
 The format of FLLPIN (foreign LLP) was not confirmed, so the page does not claim to recognise it.
 

@@ -24,6 +24,19 @@ const UNKNOWN_YEAR = '9999';
 const TO_DIGIT = { O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', G: '6', B: '8' };
 const TO_LETTERS = { 0: ['O', 'D'], 1: ['L', 'I'], 2: ['Z'], 5: ['S'], 6: ['G'], 8: ['B'] };
 
+// Cyrillic and Greek capitals that look the same as A-Z.
+const LOOKALIKES = Object.fromEntries([...'АВЕКМНОРСТХЅІЈ'].map((c, i) => [c, 'ABEKMHOPCTXSIJ'[i]]).concat([...'ΑΒΕΖΗΙΚΜΝΟΡΤΧ'].map((c, i) => [c, 'ABEZHIKMNOPTX'[i]])));
+
+// The plain character for a look-alike letter or a digit in another script, or undefined.
+function plainVersion(c) {
+  const upper = c.toUpperCase();
+  if (upper in LOOKALIKES) return LOOKALIKES[upper];
+  if (!/\p{Nd}/u.test(c)) return undefined;
+  let value = 0; // Unicode keeps each script's digits in order from 0 to 9
+  while (/\p{Nd}/u.test(String.fromCodePoint(c.codePointAt(0) - value - 1))) value++;
+  return String(value % 10);
+}
+
 const isDigit = (c) => c >= '0' && c <= '9';
 const isLetter = (c) => c >= 'A' && c <= 'Z';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -65,14 +78,19 @@ function looksLikeNumber(piece) {
 
 function withoutLabel(text) {
   const listed = text.replace(/^(?:\(?\d{1,4}[.):\]]\s*|\d{1,4}\s+(?=[A-Z])|[*•·>-]+\s*)/, '');
-  const unlabelled = listed.replace(/^(?:CIN|LLPIN)(?:\s*(?:NO|NUMBER)\b\.?)?\s*(?:[:#=]|-\s|\s)\s*/, '');
+  const unlabelled = listed.replace(/^CIN(?=[LU]\d{4})/, '').replace(/^(?:CIN|LLPIN)(?:\s*(?:NO|NUMBER)\b\.?)?\s*(?:[:#=]|-\s|\s)\s*/, '');
   // "CIN 1234" could be a real LLPIN, so keep it whole.
   return /^\d{4}$/.test(unlabelled) ? listed : unlabelled;
 }
 
 function splitLine(line) {
   const pieces = line.split(/[,;|\t]/).filter((p) => p.trim());
-  const likely = pieces.filter((p) => looksLikeNumber(p) || numbersInside(tidy(p)).length);
+  let likely = pieces.filter((p) => looksLikeNumber(p) || numbersInside(tidy(p)).length);
+  // A spreadsheet row often has a GSTIN or PAN next to the CIN. Skip those, but only when a better cell is there.
+  if (line.includes('\t')) {
+    const better = likely.filter((p) => !otherNumber(squash(tidy(p))));
+    if (better.length) likely = better;
+  }
   const kept = pieces.length > 1 && likely.length ? likely : [line];
 
   return kept.flatMap((piece) => {
@@ -105,7 +123,8 @@ export function parseList(input, today = new Date()) {
 export function parseOne(input, today = new Date()) {
   const text = tidy(String(input));
   const squashed = squash(text);
-  const id = squashed.replace(/[^A-Z0-9]/g, '');
+  const strange = [...new Set([...squashed].filter((c) => !/[A-Z0-9]/.test(c)))];
+  const id = [...squashed].map((c) => (/[A-Z0-9]/.test(c) ? c : plainVersion(c) ?? '')).join('');
 
   const other = otherNumber(id);
   if (other) return failed(text, other);
@@ -117,13 +136,17 @@ export function parseOne(input, today = new Date()) {
   }
 
   // One letter then five or more digits is a CIN cut short, not an LLPIN.
-  const llp = /^[LU]\d{5}/.test(id) ? null : id.match(/^([A-Z]{1,5})([0-9OIL]{2,7})$/);
-  const result = llp && id.length <= 10 && /\d/.test(llp[2]) ? readLlpin(llp[1], llp[2]) : readCin(id, today);
+  const llp = /^[LU]\d{5}/.test(id) ? null : splitLlpin(id);
+  const result = llp ? readLlpin(...llp) : readCin(id, today);
 
-  const strange = [...new Set([...squashed].filter((c) => !/[A-Z0-9]/.test(c)))];
-  if (strange.length) {
-    result.problems.unshift(problem(`Remove ${strange.slice(0, 5).map((c) => `“${c}”`).join(' ')}`, 'Only the letters A to Z and digits belong here.'));
+  const lookalikes = strange.filter(plainVersion);
+  const strays = strange.filter((c) => !plainVersion(c)).slice(0, 5);
+  if (strays.length) {
+    const verb = strays.length === 1 ? 'does' : 'do';
+    result.problems.unshift(problem(`${strays.map((c) => `“${c}”`).join(' ')} ${verb} not belong here`, 'Use only the letters A to Z and digits.'));
   }
+  result.problems.unshift(...lookalikes.slice(0, 5).map((c) => problem(`“${c}” is a look-alike character from another alphabet`, `Type ${plainVersion(c)} instead.`)));
+  result.hadStrange = strange.length > 0;
   return finish(result, today);
 }
 
@@ -133,9 +156,15 @@ function readCin(id, today) {
 
   if (!texts) {
     result.entity = null;
+    const joined = id.length > 21 && id.length % 21 === 0 && id.match(/.{21}/g).every((part) => part.match(CIN_IN_TEXT));
+    if (joined) {
+      result.problems.push(problem(`${id.length / 21} CINs are joined together`, 'Put each one on its own line.'));
+      return result;
+    }
+    const order = { 21: 'The letters and digits are not in CIN order', 7: 'The letters and digits are not in LLPIN order' }[id.length];
     result.problems.push(
       problem(
-        id.length === 21 ? 'The letters and digits are not in CIN order' : `This has ${plural(id.length, 'character')}. A CIN has 21 and an LLPIN has 7`,
+        order ?? `This has ${plural(id.length, 'character')}. A CIN has 21 and an LLPIN has 7`,
         'A CIN looks like L17110MH1973PLC019786. An LLPIN looks like AAA-1234.',
       ),
     );
@@ -179,28 +208,38 @@ function splitCin(id) {
     const byPosition = [];
     let at = 0;
     for (const { length } of PARTS) byPosition.push(id.slice(at, (at += length)));
-    const mixups = byPosition.every((text, i) => [...text].every((c) => fits(c, PARTS[i].kind) || canFix(c, PARTS[i].kind)));
-    if (mixups) return byPosition;
+    // Trust the positions if the odd characters are look-alikes, or there are only one or two.
+    const odd = byPosition.flatMap((text, i) => [...text].filter((c) => !fits(c, PARTS[i].kind)).map((c) => canFix(c, PARTS[i].kind)));
+    if (odd.length <= 2 || odd.every(Boolean)) return byPosition;
   }
   // Only the last part has the wrong length, possibly with O/0 style mix-ups elsewhere.
   const lastWrong = id.match(/^([A-Z1])([0-9OILSBZG]{5})([A-Z01]{2})([0-9OILSBZG]{4})([A-Z01]{3})([0-9OI]+)$/);
   if (lastWrong && TYPES[fixLetters(lastWrong[5], TYPES) ?? lastWrong[5]]) return lastWrong.slice(1);
   // Otherwise split wherever letters change to digits.
   const runs = id.match(/^([A-Z]*)(\d+)([A-Z]+)(\d+)([A-Z]+)(\d+)$/);
-  return runs && id.length >= 12 && id.length <= 30 ? runs.slice(1) : null;
+  if (runs && id.length >= 12 && id.length <= 30) return runs.slice(1);
+  // The front or the registration number is missing.
+  const partial = id.match(/^([LU]?)(\d{5}|)([A-Z]{2})(\d{4})([A-Z]{3})(\d{0,6})$/);
+  return partial && partial.slice(1);
 }
 
 const fits = (c, kind) => (kind === 'digit' ? isDigit(c) : isLetter(c));
 const canFix = (c, kind) => (kind === 'digit' ? c in TO_DIGIT : c in TO_LETTERS);
 
-// Swaps look-alike digits for letters until the result is a known code.
+// Swaps look-alike letters for digits. undefined if any letter has no look-alike.
+function fixDigits(text) {
+  const digits = [...text].map((c) => (isDigit(c) ? c : TO_DIGIT[c]));
+  return digits.every(Boolean) ? digits.join('') : undefined;
+}
+
+// Swaps look-alike digits for letters until the result is a known code (or any letters, if no codes are given).
 function fixLetters(text, known) {
   let options = [''];
   for (const c of text) {
     const letters = isLetter(c) ? [c] : TO_LETTERS[c] ?? [];
     options = options.flatMap((o) => letters.map((l) => o + l));
   }
-  return options.find((o) => o in known);
+  return known ? options.find((o) => o in known) : options[0];
 }
 
 function checkSegment(segment, today) {
@@ -208,30 +247,33 @@ function checkSegment(segment, today) {
   const unit = kind === 'digit' ? 'digit' : 'letter';
   const name = key === 'number' ? 'registration number' : key === 'type' ? 'company type' : key === 'listing' ? 'listing letter' : `${label.toLowerCase()} code`.replace('year code', 'year');
 
-  if (!text) return [problem('The first letter is missing', 'A CIN starts with L (listed) or U (unlisted).')];
+  if (!text && key === 'listing') return [problem('The first letter is missing', 'A CIN starts with L (listed) or U (unlisted).')];
+  if (!text) return [problem(`The ${name} is missing`, `It has ${plural(length, unit)}.`)];
 
   if (text.length !== length) {
     const zero = key === 'number' && text.length < length ? ' A zero may be missing at the front.' : '';
     return [problem(`The ${name} has ${plural(text.length, unit)}. It needs ${length}`, `Check “${text}” against the original.${zero}`)];
   }
 
-  const wrong = [...text].findIndex((c) => !fits(c, kind));
-  if (wrong >= 0) {
-    const known = { listing: { L: 1, U: 1 }, state: STATES, type: TYPES }[key];
-    const fixed = kind === 'digit' ? [...text].map((c) => (isDigit(c) ? c : TO_DIGIT[c])).join('') : fixLetters(text, known);
-    const c = text[wrong];
-    const position = start + wrong;
-    const found = isDigit(c) ? `the digit ${c}` : `the letter ${c}`;
-    return [
-      {
-        ...problem(`Character ${position} is ${found}. The ${name} uses only ${unit}s`, fixed ? `It is probably ${fixed[wrong]}, not ${c}.` : `Replace it with a ${unit}.`),
-        at: { start: position, end: position },
-        fixed,
-      },
-    ];
-  }
+  const known = { listing: { L: 1, U: 1 }, state: STATES, type: TYPES }[key];
+  const wrong = wrongCharacter(text, kind, start, name, known);
+  if (wrong) return [wrong];
 
   return CHECKS[key](text, segment, today);
+}
+
+// Names the first character of the wrong kind, and a fix if it is a known mix-up such as O for 0.
+function wrongCharacter(text, kind, start, name, known) {
+  const i = [...text].findIndex((c) => !fits(c, kind));
+  if (i < 0) return null;
+  const c = text[i];
+  const fixed = kind === 'digit' ? fixDigits(text) : fixLetters(text, known);
+  const hint = !fixed ? `Replace it with a ${kind}.` : kind === 'digit' ? `It is probably ${fixed[i]}, not ${c}.` : `It may be ${fixed[i]}.`;
+  return {
+    ...problem(`Character ${start + i} is the ${isDigit(c) ? 'digit' : 'letter'} ${c}. The ${name} uses only ${kind}s`, hint),
+    at: { start: start + i, end: start + i },
+    fixed,
+  };
 }
 
 // Each check fills in the meaning and returns any problems.
@@ -283,13 +325,18 @@ const CHECKS = {
   },
 };
 
-function readLlpin(letters, digits) {
-  // "AAAO123" and "AAA-12O4": an O, I or L among the digits is a mix-up.
-  if (letters.length > 3 && letters.length + digits.length === 7 && /^[OIL]+$/.test(letters.slice(3))) {
-    digits = letters.slice(3) + digits;
-    letters = letters.slice(0, 3);
+// Returns [letters, digits], or null if this does not look like an LLPIN.
+function splitLlpin(id) {
+  if (id.length === 7) {
+    const parts = [id.slice(0, 3), id.slice(3)];
+    const odd = [...parts[0]].filter((c) => !isLetter(c)).length + [...parts[1]].filter((c) => !isDigit(c)).length;
+    if (odd <= 2) return parts;
   }
-  const fixed = [...digits].map((c) => (isDigit(c) ? c : TO_DIGIT[c])).join('');
+  const runs = id.length <= 10 && id.match(/^([A-Z]{1,5})(\d{2,7})$/);
+  return runs ? runs.slice(1) : null;
+}
+
+function readLlpin(letters, digits) {
   const result = {
     id: `${letters}-${digits}`,
     entity: 'LLP',
@@ -307,10 +354,8 @@ function readLlpin(letters, digits) {
   };
   if (letters.length !== 3) fail(0, `This has ${plural(letters.length, 'letter')}. An LLPIN needs 3`, 'An LLPIN looks like AAA-1234.');
   if (digits.length !== 4) fail(1, `This has ${plural(digits.length, 'digit')}. An LLPIN needs 4`, 'An LLPIN looks like AAA-1234.');
-  else if (fixed !== digits) {
-    const at = [...digits].findIndex((c) => !isDigit(c));
-    fail(1, `“${digits[at]}” is a letter. The last four characters must be digits`, `It is probably ${fixed[at]}, not ${digits[at]}.`, { fixed });
-  }
+  const odd = [wrongCharacter(letters, 'letter', 1, 'first part'), wrongCharacter(digits, 'digit', letters.length + 1, 'second part')];
+  odd.forEach((p, i) => p && fail(i, p.title, p.fix, { ...p.at, fixed: p.fixed }));
   return result;
 }
 
@@ -319,6 +364,8 @@ function otherNumber(id) {
   if (/^[A-Z]{4}\d{5}[A-Z]$/.test(id)) return { title: 'This looks like a TAN', fix: 'A TAN is a tax deduction number. Paste the CIN or LLPIN instead.' };
   if (/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]{3}$/.test(id)) return { title: 'This looks like a GSTIN', fix: 'A GSTIN is a GST number. Paste the CIN or LLPIN instead.' };
   if (/^F\d{5}$/.test(id)) return { title: 'This looks like an FCRN', fix: 'An FCRN is for a foreign company’s office in India. It is not a CIN or LLPIN.' };
+  if (/^IN[EF][A-Z0-9]{8}\d$/.test(id)) return { title: 'This looks like an ISIN', fix: 'An ISIN identifies a share or bond. Paste the company’s CIN instead.' };
+  if (/^UDYAM[A-Z]{2}\d{9}$/.test(id)) return { title: 'This looks like a Udyam number', fix: 'It is a small-business registration. Paste the CIN or LLPIN instead.' };
   if (/^\d{8}$/.test(id)) return { title: 'This looks like a DIN', fix: 'A DIN identifies a director, not a company.' };
   if (/^\d{1,6}$/.test(id)) return { title: 'This is only a few digits', fix: 'It may be a registration number. Paste the full 21-character CIN.' };
   return null;
@@ -355,7 +402,6 @@ function suggest(result, today) {
   if (!result.segments.length) return null;
   const parts = result.segments.map((s) => result.problems.find((p) => p.part === s.key && p.fixed)?.fixed ?? s.text);
   const candidate = parts.join(result.entity === 'LLP' ? '-' : '');
-  const strange = result.problems.some((p) => p.title.startsWith('Remove '));
-  if (candidate === result.id && !strange) return null;
+  if (candidate === result.id && !result.hadStrange) return null;
   return parseOne(candidate, today).status === 'invalid' ? null : candidate;
 }
